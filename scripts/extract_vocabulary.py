@@ -66,12 +66,12 @@ def extract_vocabulary_for_episode(
 
     t0 = time.time()
     vocab_dict = extractor.extract_from_segments(segments)
-    print(f"    NLP done: {len(vocab_dict)} lemmas ({time.time()-t0:.1f}s)", flush=True)
+    print(f"    NLP done: {len(vocab_dict)} lemmas ({time.time() - t0:.1f}s)", flush=True)
 
     if replace_existing:
         t1 = time.time()
         session.query(EpisodeVocabulary).filter_by(episode_id=episode.id).delete()
-        print(f"    DELETE done ({time.time()-t1:.1f}s)", flush=True)
+        print(f"    DELETE done ({time.time() - t1:.1f}s)", flush=True)
 
     items_created = 0
     rows_created = 0
@@ -98,7 +98,7 @@ def extract_vocabulary_for_episode(
         )
         session.add(ep_vocab)
         rows_created += 1
-    print(f"    DB inserts done: {rows_created} rows ({time.time()-t2:.1f}s)", flush=True)
+    print(f"    DB inserts done: {rows_created} rows ({time.time() - t2:.1f}s)", flush=True)
 
     return items_created, rows_created
 
@@ -112,6 +112,9 @@ def run_extraction(
 ) -> None:
     """
     Run vocabulary extraction on episodes in the database.
+
+    No DB transaction is held open across the dictionary/spaCy load, so a slow
+    load cannot trip Postgres' idle-in-transaction timeout (5 min on Neon).
 
     Args:
         max_episodes: Process only the N most recent episodes (by published_at). None = all in scope.
@@ -164,6 +167,12 @@ def run_extraction(
     print("=" * 70)
     mode = "incremental (missing vocabulary only)" if incremental else "all episodes"
     print(f"Episodes to process: {len(episodes)} ({mode})")
+
+    # End the transaction opened by the episode query before the slow spaCy load
+    # below. Neon kills connections idle in a transaction for 5 min
+    # (idle_in_transaction_session_timeout), which a cold spaCy load can exceed.
+    # The commit expires `episodes`; each reloads on a fresh, pre-pinged connection.
+    session.commit()
 
     # Load dictionary for separable verb recombination
     lookup = get_lookup()
