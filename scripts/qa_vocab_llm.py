@@ -41,6 +41,7 @@ load_dotenv()
 from openai import OpenAI
 from sqlalchemy import func, or_
 
+from src.config import LLM_JUDGE_MODEL
 from src.models import (
     EpisodeVocabulary,
     VocabularyItem,
@@ -50,7 +51,7 @@ from src.models import (
 )
 
 BATCH_SIZE = 20
-DEFAULT_MODEL = "gpt-4o"
+DEFAULT_MODEL = LLM_JUDGE_MODEL
 MAX_RETRIES = 3
 RETRY_DELAY = 2
 
@@ -351,7 +352,7 @@ def main():
             if translation_changed:
                 corrected_translation += 1
                 print(
-                    f"    Translation fix: {word['lemma']} \"{word['translation']}\" -> \"{vocab_item.qa_translation}\""
+                    f'    Translation fix: {word["lemma"]} "{word["translation"]}" -> "{vocab_item.qa_translation}"'
                 )
             if mwe_flagged_item:
                 flagged_mwe += 1

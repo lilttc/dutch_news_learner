@@ -31,9 +31,10 @@ load_dotenv()
 
 from openai import OpenAI
 
+from src.config import LLM_MODEL
 from src.models import Episode, SubtitleSegment, _migrate_schema, get_engine, get_session
 
-MODEL = "gpt-4o-mini"
+MODEL = LLM_MODEL
 
 
 def extract_topics(

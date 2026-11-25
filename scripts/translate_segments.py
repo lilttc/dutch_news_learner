@@ -33,6 +33,7 @@ load_dotenv()
 from openai import OpenAI
 from sqlalchemy import func, or_
 
+from src.config import LLM_MODEL
 from src.models import Episode, SubtitleSegment, _migrate_schema, get_engine, get_session
 
 # Batch size for API calls (balance cost vs latency)
@@ -41,8 +42,7 @@ BATCH_SIZE = 12
 # "12. The translation" - the number keys the translation back to its segment.
 _NUMBERED_LINE = re.compile(r"^(\d+)\.(?:\s+(.*))?$")
 
-# Model: gpt-4o-mini is cheap and good for translation
-MODEL = "gpt-4o-mini"
+MODEL = LLM_MODEL
 
 
 def translate_batch(client: OpenAI, texts: list[str]) -> list[str]:

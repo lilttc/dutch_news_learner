@@ -19,13 +19,14 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
+from src.config import LLM_JUDGE_MODEL
 from src.models import Episode, SubtitleSegment
 
 if TYPE_CHECKING:
     from openai import OpenAI
 
 EMBEDDING_MODEL = "text-embedding-3-small"
-ANSWER_MODEL = "gpt-4o"
+ANSWER_MODEL = LLM_JUDGE_MODEL
 
 
 def get_client() -> OpenAI:
