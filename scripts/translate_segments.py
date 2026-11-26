@@ -31,7 +31,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from openai import OpenAI
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 
 from src.models import Episode, SubtitleSegment, _migrate_schema, get_engine, get_session
 
@@ -49,10 +49,12 @@ def translate_batch(client: OpenAI, texts: list[str]) -> list[str]:
     """
     Translate a batch of Dutch texts to English.
 
-    Guarantees one entry per input, in input order. Alignment is by the model's
-    numbering, never guessed from line position when line counts disagree: a
-    position that can't be aligned comes back as "" (callers skip it, so the
-    next incremental run retries it).
+    Guarantees one entry per input, in input order, never shifted onto the wrong
+    input. Numbered output is aligned by number; a wrapped line, a repeated number,
+    or an out-of-sequence number past the end ("2026. ...") is joined to the
+    previous entry instead of starting a new one. Extra trailing entries are dropped. Unnumbered output is aligned by position only when it has
+    exactly one line per input. Any position that can't be aligned comes back as
+    "" - callers skip "", so the next incremental run retries that segment.
 
     Subtitle text wraps with embedded newlines. Left in, models echo the line
     breaks and the extra output lines shift every later translation onto the
@@ -91,17 +93,25 @@ English translations:"""
         if not line:
             continue
         match = _NUMBERED_LINE.match(line)
-        if match:
-            last_number = int(match.group(1))
-            by_number[last_number] = (match.group(2) or "").strip()
+        number = int(match.group(1)) if match else None
+        # A new entry is an unused in-range number, or the next number in sequence
+        # (an extra trailing entry, stored here and dropped on return).
+        if (
+            number is not None
+            and number not in by_number
+            and (1 <= number <= len(texts) or number == (last_number or 0) + 1)
+        ):
+            last_number = number
+            by_number[number] = match.group(2) or ""
         elif last_number is not None:
-            # A wrapped continuation of the previous numbered translation.
+            # A wrapped continuation of the previous translation - including text
+            # that merely starts like a number ("2026. ...").
             by_number[last_number] += " " + line
         else:
             unnumbered.append(line)
 
     if by_number:
-        return [by_number.get(i + 1, "") for i in range(len(texts))]
+        return [by_number.get(i + 1, "").strip() for i in range(len(texts))]
     if len(unnumbered) == len(texts):
         # Unnumbered but one line per input: positional alignment is unambiguous.
         return unnumbered
@@ -118,6 +128,10 @@ def translate_segments_for_episode(
 ) -> tuple[int, int]:
     """
     Translate segments for one episode. Returns (translated_count, skipped_count).
+
+    Segments with blank text are never sent: the model can't translate them, so
+    they would stay untranslated and be re-sent on every run. A segment that
+    comes back "" is left untranslated for the next incremental run to retry.
     """
     segments = (
         session.query(SubtitleSegment)
@@ -125,10 +139,13 @@ def translate_segments_for_episode(
         .order_by(SubtitleSegment.start_time)
         .all()
     )
+    translatable = [s for s in segments if s.text and s.text.strip()]
     if force:
-        to_translate = segments
+        to_translate = translatable
     else:
-        to_translate = [s for s in segments if not s.translation_en or not s.translation_en.strip()]
+        to_translate = [
+            s for s in translatable if not s.translation_en or not s.translation_en.strip()
+        ]
     if not to_translate:
         return 0, len(segments)
 
@@ -149,6 +166,10 @@ def translate_segments_for_episode(
         except Exception as e:
             print(f"  ⚠ API error: {e}")
             break
+    if not dry_run and translated < len(to_translate):
+        print(
+            f"  ⚠ {len(to_translate) - translated} segment(s) left untranslated; retried next run"
+        )
     return translated, len(segments) - len(to_translate)
 
 
@@ -203,7 +224,10 @@ def main():
                     or_(
                         SubtitleSegment.translation_en.is_(None),
                         SubtitleSegment.translation_en == "",
-                    )
+                    ),
+                    # Blank-text segments are never translated (see
+                    # translate_segments_for_episode); don't select episodes for them.
+                    func.trim(func.coalesce(SubtitleSegment.text, "")) != "",
                 )
                 .distinct()
             )

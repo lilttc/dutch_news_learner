@@ -9,7 +9,7 @@ caused a real production bug - these tests are regression guards.
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from scripts.translate_segments import translate_batch
+from scripts.translate_segments import translate_batch, translate_segments_for_episode
 
 
 def _make_client(response_text: str) -> MagicMock:
@@ -132,3 +132,44 @@ def test_output_length_always_matches_input() -> None:
     client = _make_client("1. one\n2. two")  # deliberately short
     result = translate_batch(client, inputs)
     assert len(result) == len(inputs)
+
+
+def test_out_of_range_number_is_continuation() -> None:
+    """A wrapped line that starts like a number ("2026. ...") must not start a new entry."""
+    client = _make_client("1. The plan starts in\n2026. Then it ends.\n2. Bye")
+    result = translate_batch(client, ["Het plan begint in 2026.", "Doei"])
+    assert result == ["The plan starts in 2026. Then it ends.", "Bye"]
+
+
+def test_repeated_number_is_continuation_not_overwrite() -> None:
+    client = _make_client("1. Hello\n2. The world\n2. again\n3. Good morning")
+    result = translate_batch(client, ["Hallo", "De wereld", "Goedemorgen"])
+    assert result == ["Hello", "The world 2. again", "Good morning"]
+
+
+def test_bare_number_then_continuation_is_stripped() -> None:
+    client = _make_client("1.\nHello\n2. The world")
+    result = translate_batch(client, ["Hallo", "De wereld"])
+    assert result == ["Hello", "The world"]
+
+
+# ---------------------------------------------------------------------------
+# translate_segments_for_episode
+# ---------------------------------------------------------------------------
+
+
+def test_blank_text_segments_never_sent() -> None:
+    """Blank segments can't be translated; sending them would re-bill them every run."""
+    segments = [
+        SimpleNamespace(text="Hallo", translation_en=None),
+        SimpleNamespace(text="  \n ", translation_en=None),
+        SimpleNamespace(text="De wereld", translation_en=None),
+    ]
+    session = MagicMock()
+    session.query.return_value.filter.return_value.order_by.return_value.all.return_value = segments
+    client = _make_client("1. Hello\n2. The world")
+    translated, _ = translate_segments_for_episode(session, SimpleNamespace(id=1), client)
+    prompt = client.chat.completions.create.call_args.kwargs["messages"][1]["content"]
+    assert "1. Hallo\n2. De wereld" in prompt
+    assert translated == 2
+    assert [s.translation_en for s in segments] == ["Hello", None, "The world"]
