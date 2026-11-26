@@ -120,13 +120,20 @@ def test_qa_batch_pads_short_response() -> None:
     assert results[2]["corrected_translation"] is None
 
 
-def test_qa_batch_returns_empty_dicts_on_invalid_json() -> None:
-    """Unparseable response - return all-null fallback, no exception raised."""
+def test_qa_batch_returns_none_on_invalid_json(monkeypatch) -> None:
+    """Unparseable response - None, so the caller leaves the words unchecked."""
+    monkeypatch.setattr("scripts.qa_vocab_llm.time.sleep", lambda _: None)
     client = _make_client("this is not json at all")
     words = [_word("gaan"), _word("houden")]
-    results = _qa_batch(client, words, model="gpt-4o")
-    assert len(results) == 2
-    assert all(r["corrected_translation"] is None for r in results)
+    assert _qa_batch(client, words, model="gpt-4o") is None
+
+
+def test_qa_batch_returns_none_on_api_error(monkeypatch) -> None:
+    """A rejected request (e.g. unsupported parameter) must not look like 'no corrections'."""
+    monkeypatch.setattr("scripts.qa_vocab_llm.time.sleep", lambda _: None)
+    client = _make_client("")
+    client.chat.completions.create.side_effect = RuntimeError("400 unsupported temperature")
+    assert _qa_batch(client, [_word()], model="gpt-6-luna") is None
 
 
 # ---------------------------------------------------------------------------

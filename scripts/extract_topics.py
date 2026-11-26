@@ -70,7 +70,6 @@ Topic phrases (one per line):"""
             },
             {"role": "user", "content": prompt},
         ],
-        temperature=0.2,
     )
     result = response.choices[0].message.content.strip()
     lines = [line.strip() for line in result.split("\n") if line.strip()]

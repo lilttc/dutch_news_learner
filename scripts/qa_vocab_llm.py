@@ -3,7 +3,7 @@
 LLM-as-judge vocabulary QA: fix POS errors, wrong translations, flag idioms.
 
 For each vocabulary item, sends the lemma + POS + translation + example sentence
-to GPT-4o-mini and asks it to verify:
+to LLM_JUDGE_MODEL and asks it to verify:
   1. Is the POS tag correct for this context?
   2. Is the translation correct for this context?
   3. Is this word part of a multi-word expression or idiom?
@@ -122,10 +122,13 @@ Words:
 JSON array:"""
 
 
-def _qa_batch(client: OpenAI, words: list[dict], model: str) -> list[dict]:
+def _qa_batch(client: OpenAI, words: list[dict], model: str) -> list[dict] | None:
     """
-    Run QA on a batch of words. Returns one result dict per word.
-    On failure returns a list of empty dicts (no corrections applied).
+    Run QA on a batch of words. Returns one result dict per word, or None if
+    every attempt failed (API error or unparseable output).
+
+    None is distinct from "no corrections": the caller must not mark those words
+    qa_checked, or a failed review would permanently skip them on later runs.
     """
     prompt = _build_prompt(words)
     empty = [
@@ -143,7 +146,6 @@ def _qa_batch(client: OpenAI, words: list[dict], model: str) -> list[dict]:
                     },
                     {"role": "user", "content": prompt},
                 ],
-                temperature=0.1,
             )
             raw = response.choices[0].message.content.strip()
             # Strip markdown fences if model wraps in ```json ... ```
@@ -173,7 +175,7 @@ def _qa_batch(client: OpenAI, words: list[dict], model: str) -> list[dict]:
                 continue
             print(f"    API error after {MAX_RETRIES} attempts: {e}")
 
-    return empty
+    return None
 
 
 def _get_words_to_check(
@@ -342,6 +344,9 @@ def main():
             continue
 
         results = _qa_batch(client, batch, model=args.model)
+        if results is None:
+            print("    Batch skipped - words stay unchecked and are retried next run")
+            continue
 
         for word, result in zip(batch, results):
             vocab_item = session.get(VocabularyItem, word["id"])

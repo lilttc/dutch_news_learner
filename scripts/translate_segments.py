@@ -82,7 +82,6 @@ English translations:"""
             },
             {"role": "user", "content": prompt},
         ],
-        temperature=0.2,
     )
     result = response.choices[0].message.content.strip()
     by_number: dict[int, str] = {}

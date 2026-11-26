@@ -96,7 +96,7 @@ def answer_question(
     client: OpenAI | None = None,
 ) -> dict:
     """
-    Retrieve the top-3 most relevant episodes and ask GPT-4o to answer `question`
+    Retrieve the top-3 most relevant episodes and ask LLM_JUDGE_MODEL to answer `question`
     using their transcripts as context, citing episode dates/titles.
 
     Returns {"answer": str, "episodes": [Episode, ...]}.
@@ -114,7 +114,7 @@ def answer_question(
 
     prompt = f"""You answer questions about Dutch news using only the episode excerpts below.
 Cite the episode date(s) you used in your answer. If the excerpts don't contain the
-answer, say so plainly instead of guessing.
+answer, say so plainly instead of guessing. Answer in the language of the question.
 
 Episodes:
 {context}
@@ -132,7 +132,6 @@ Answer:"""
             },
             {"role": "user", "content": prompt},
         ],
-        temperature=0.2,
     )
     answer = response.choices[0].message.content.strip()
     return {"answer": answer, "episodes": episodes}

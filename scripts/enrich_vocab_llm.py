@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Enrich vocabulary items that have no translation using LLM (GPT-4o-mini).
+Enrich vocabulary items that have no translation using LLM (LLM_MODEL in src/config.py).
 
 Fills VocabularyItem.translation for words where the dictionary has no entry.
 Uses each word's POS tag and an example sentence from the episode for context.
@@ -64,7 +64,9 @@ Rules:
 - For verbs: start with "to " (e.g. "to extinguish")
 - For nouns: give the English noun (e.g. "fire, blaze")
 - For adjectives/adverbs: give the English equivalent (e.g. "expensive")
-- If a word has multiple meanings, pick the one that fits the example sentence
+- Give the dictionary meaning of the base form, not a description of the example sentence.
+  Use the example ONLY to choose between dictionary senses; if unsure, give the most common sense.
+- If the word is part of a proper name in the example, still give its ordinary dictionary meaning
 - Output ONLY a JSON array of strings, one definition per word, same order
 - No numbering, no explanations, no markdown - just the JSON array
 
@@ -92,7 +94,6 @@ def enrich_batch(client: OpenAI, words: list[dict]) -> list[str | None]:
                     },
                     {"role": "user", "content": prompt},
                 ],
-                temperature=0.1,
             )
             raw = response.choices[0].message.content.strip()
             # Strip markdown fences if model wraps in ```json ... ```

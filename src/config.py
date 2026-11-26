@@ -14,8 +14,10 @@ PLAYLIST_SOURCE = "drie_onderwerpen"
 
 # OpenAI chat models, overridable in .env so a forced model retirement (OpenAI
 # shuts down gpt-4o / gpt-4o-mini on 2027-01-14) is a config change, not a code
-# change. Read at import time: callers must run load_dotenv() before importing.
+# change. gpt-6-luna is OpenAI's named replacement for both; it only accepts the
+# default temperature, so no call passes one.
+# Read at import time: callers must run load_dotenv() before importing.
 # LLM_MODEL: bulk steps (segment translation, topic extraction, vocab gap-fill).
 # LLM_JUDGE_MODEL: quality-critical steps (vocab QA judge, "Ask the news" answers).
-LLM_MODEL = os.environ.get("LLM_MODEL", "gpt-4o-mini")
-LLM_JUDGE_MODEL = os.environ.get("LLM_JUDGE_MODEL", "gpt-4o")
+LLM_MODEL = os.environ.get("LLM_MODEL", "gpt-6-luna")
+LLM_JUDGE_MODEL = os.environ.get("LLM_JUDGE_MODEL", "gpt-6-luna")
