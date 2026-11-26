@@ -125,15 +125,14 @@ JSON array:"""
 def _qa_batch(client: OpenAI, words: list[dict], model: str) -> list[dict] | None:
     """
     Run QA on a batch of words. Returns one result dict per word, or None if
-    every attempt failed (API error or unparseable output).
+    every attempt failed (API error, unparseable output, or fewer results than
+    words - a short reply is retried, never padded, since padding would mark
+    unreviewed words as checked).
 
     None is distinct from "no corrections": the caller must not mark those words
     qa_checked, or a failed review would permanently skip them on later runs.
     """
     prompt = _build_prompt(words)
-    empty = [
-        {"corrected_pos": None, "corrected_translation": None, "mwe_note": None} for _ in words
-    ]
 
     for attempt in range(MAX_RETRIES):
         try:
@@ -157,9 +156,11 @@ def _qa_batch(client: OpenAI, words: list[dict], model: str) -> list[dict] | Non
             results = json.loads(raw)
             if not isinstance(results, list):
                 raise ValueError(f"Expected list, got {type(results)}")
-
-            # Pad to match input length in case the model returned fewer items
-            results = (results + empty)[: len(words)]
+            if len(results) < len(words):
+                raise ValueError(f"Expected {len(words)} results, got {len(results)}")
+            results = results[: len(words)]
+            if not all(isinstance(r, dict) for r in results):
+                raise ValueError("Expected a JSON object per word")
             return results
 
         except (json.JSONDecodeError, ValueError) as e:
@@ -329,6 +330,7 @@ def main():
     corrected_translation = 0
     flagged_mwe = 0
     checked = 0
+    failed = 0
 
     for i in range(0, len(words), BATCH_SIZE):
         batch = words[i : i + BATCH_SIZE]
@@ -346,6 +348,7 @@ def main():
         results = _qa_batch(client, batch, model=args.model)
         if results is None:
             print("    Batch skipped - words stay unchecked and are retried next run")
+            failed += len(batch)
             continue
 
         for word, result in zip(batch, results):
@@ -387,10 +390,15 @@ def main():
     print(f"Words reviewed:          {checked}")
     print(f"Translation corrections: {corrected_translation}")
     print(f"MWE / idioms flagged:    {flagged_mwe}")
+    print(f"Words skipped (failed):  {failed}")
     if args.dry_run:
         print("(Dry run - no changes saved)")
-    else:
+    elif checked:
         print("Restart the app to see corrected definitions.")
+    if failed and not checked:
+        # Every batch failed: systematic (bad model name, rejected parameter,
+        # retired model). Exit non-zero so the pipeline log shows it.
+        sys.exit(1)
 
 
 if __name__ == "__main__":

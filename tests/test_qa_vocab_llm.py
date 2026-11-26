@@ -107,17 +107,21 @@ def test_qa_batch_strips_markdown_fences() -> None:
     assert results[0]["corrected_translation"] == "to go"
 
 
-def test_qa_batch_pads_short_response() -> None:
-    """Model returns fewer items than input - pad with empty dicts."""
+def test_qa_batch_short_response_returns_none(monkeypatch) -> None:
+    """Fewer results than words - never pad: padded words would be marked checked unreviewed."""
+    monkeypatch.setattr("scripts.qa_vocab_llm.time.sleep", lambda _: None)
     words = [_word("gaan"), _word("houden"), _word("zijn")]
     response = json.dumps(
         [{"corrected_pos": None, "corrected_translation": "to go", "mwe_note": None}]
     )
     client = _make_client(response)
-    results = _qa_batch(client, words, model="gpt-4o")
-    assert len(results) == 3
-    assert results[1]["corrected_translation"] is None
-    assert results[2]["corrected_translation"] is None
+    assert _qa_batch(client, words, model="gpt-6-luna") is None
+
+
+def test_qa_batch_non_object_item_returns_none(monkeypatch) -> None:
+    monkeypatch.setattr("scripts.qa_vocab_llm.time.sleep", lambda _: None)
+    client = _make_client(json.dumps([None, "to go"]))
+    assert _qa_batch(client, [_word("gaan"), _word("houden")], model="gpt-6-luna") is None
 
 
 def test_qa_batch_returns_none_on_invalid_json(monkeypatch) -> None:
