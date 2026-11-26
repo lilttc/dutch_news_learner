@@ -106,6 +106,9 @@ Rules:
   Good: "to provide", "attack", "field" - Bad: "provided", "attacks", "fields"
 - Only correct when the existing translation is clearly wrong. When in doubt, output null.
 - Use the example sentence only to disambiguate meaning, not to change grammatical form.
+- A translation that gives a valid general dictionary sense of the lemma is NOT wrong, even if
+  the example uses a narrower or idiomatic sense. Never replace it with a sense that only fits
+  the example (e.g. keep "to play" for "spelen", even in "een rol spelen").
 - Do NOT correct POS tags - always output null for corrected_pos.
 
 Output a JSON array with one object per word, in the same order.
