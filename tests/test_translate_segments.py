@@ -66,11 +66,18 @@ def test_unnumbered_response_correct_order() -> None:
     assert result == ["Hello", "The world", "Good morning"]
 
 
-def test_unnumbered_response_shorter_than_input_padded() -> None:
-    """Fewer translations than inputs - pad with empty strings."""
+def test_unnumbered_response_shorter_than_input_saves_nothing() -> None:
+    """Line count mismatch can't be aligned safely - every position comes back empty."""
     client = _make_client("Hello\nThe world")
     result = translate_batch(client, ["Hallo", "De wereld", "Goedemorgen"])
-    assert result == ["Hello", "The world", ""]
+    assert result == ["", "", ""]
+
+
+def test_unnumbered_response_with_wrapped_lines_saves_nothing() -> None:
+    """An echoed line break yields more lines than inputs - the prod misalignment bug."""
+    client = _make_client("from Wednesday, November 18,\nand I'm Simone Weimans.\nIn this news")
+    result = translate_batch(client, ["van woensdag 18 november\nen ik ben Simone.", "In dit"])
+    assert result == ["", ""]
 
 
 def test_unnumbered_response_blank_lines_skipped() -> None:
@@ -88,6 +95,35 @@ def test_single_item_batch() -> None:
     client = _make_client("1. Hello")
     result = translate_batch(client, ["Hallo"])
     assert result == ["Hello"]
+
+
+def test_numbered_response_wrapped_continuation_joined() -> None:
+    """A numbered translation spilling onto a second line stays with its own number."""
+    client = _make_client(
+        "1. from Wednesday, November 18,\nand I'm Simone Weimans.\n2. In this news"
+    )
+    result = translate_batch(client, ["van woensdag 18 november\nen ik ben Simone.", "In dit"])
+    assert result == ["from Wednesday, November 18, and I'm Simone Weimans.", "In this news"]
+
+
+def test_numbered_response_preamble_ignored() -> None:
+    client = _make_client("Here are the translations:\n1. Hello\n2. The world")
+    result = translate_batch(client, ["Hallo", "De wereld"])
+    assert result == ["Hello", "The world"]
+
+
+def test_number_with_empty_text_is_empty_not_continuation() -> None:
+    client = _make_client("1. Hello\n2.\n3. Good morning")
+    result = translate_batch(client, ["Hallo", "De wereld", "Goedemorgen"])
+    assert result == ["Hello", "", "Good morning"]
+
+
+def test_input_newlines_flattened_in_prompt() -> None:
+    """Each segment must reach the model as a single numbered line."""
+    client = _make_client("1. Hello world\n2. Bye")
+    translate_batch(client, ["Hallo\nwereld", "Doei"])
+    prompt = client.chat.completions.create.call_args.kwargs["messages"][1]["content"]
+    assert "1. Hallo wereld\n2. Doei" in prompt
 
 
 def test_output_length_always_matches_input() -> None:

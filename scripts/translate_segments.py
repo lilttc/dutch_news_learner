@@ -20,6 +20,7 @@ Usage:
 
 import argparse
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -37,6 +38,9 @@ from src.models import Episode, SubtitleSegment, _migrate_schema, get_engine, ge
 # Batch size for API calls (balance cost vs latency)
 BATCH_SIZE = 12
 
+# "12. The translation" - the number keys the translation back to its segment.
+_NUMBERED_LINE = re.compile(r"^(\d+)\.(?:\s+(.*))?$")
+
 # Model: gpt-4o-mini is cheap and good for translation
 MODEL = "gpt-4o-mini"
 
@@ -44,54 +48,65 @@ MODEL = "gpt-4o-mini"
 def translate_batch(client: OpenAI, texts: list[str]) -> list[str]:
     """
     Translate a batch of Dutch texts to English.
-    Returns one translation per input, same order.
+
+    Guarantees one entry per input, in input order. Alignment is by the model's
+    numbering, never guessed from line position when line counts disagree: a
+    position that can't be aligned comes back as "" (callers skip it, so the
+    next incremental run retries it).
+
+    Subtitle text wraps with embedded newlines. Left in, models echo the line
+    breaks and the extra output lines shift every later translation onto the
+    wrong segment - so each text is flattened to one line and the model must
+    answer "N. translation", which is parsed by number, not by position.
     """
-    numbered = "\n".join(f"{i+1}. {t}" for i, t in enumerate(texts))
-    prompt = f"""Translate these Dutch sentences to English. They are from NOS news in easy language.
-Output exactly one English translation per line, in the same order. No numbering, no explanations.
+    flat = [" ".join(t.split()) for t in texts]
+    numbered = "\n".join(f"{i + 1}. {t}" for i, t in enumerate(flat))
+    prompt = f"""Translate these numbered Dutch sentences to English. They are from NOS news in easy language.
+Output exactly one line per sentence, in the form "N. translation", using the same numbers.
+Keep each translation on a single line. No explanations.
 Preserve the tone (news, factual). Keep proper nouns (names, places) as-is.
 
 Dutch:
 {numbered}
 
-English translations (one per line):"""
+English translations:"""
 
     response = client.chat.completions.create(
         model=MODEL,
         messages=[
             {
                 "role": "system",
-                "content": "You are a translator. Output only the translations, one per line.",
+                "content": "You are a translator. Output only the numbered translations.",
             },
             {"role": "user", "content": prompt},
         ],
         temperature=0.2,
     )
     result = response.choices[0].message.content.strip()
-    # Parse by number so blank lines in the response don't shift subsequent translations.
-    # Build a dict {1: "...", 2: "...", ...} then reconstruct in order.
     by_number: dict[int, str] = {}
     unnumbered: list[str] = []
+    last_number: int | None = None
     for line in result.split("\n"):
         line = line.strip()
         if not line:
             continue
-        if line[0].isdigit() and ". " in line:
-            raw_num, text = line.split(". ", 1)
-            try:
-                by_number[int(raw_num)] = text.strip()
-                continue
-            except ValueError:
-                pass
-        unnumbered.append(line)
+        match = _NUMBERED_LINE.match(line)
+        if match:
+            last_number = int(match.group(1))
+            by_number[last_number] = (match.group(2) or "").strip()
+        elif last_number is not None:
+            # A wrapped continuation of the previous numbered translation.
+            by_number[last_number] += " " + line
+        else:
+            unnumbered.append(line)
 
     if by_number:
-        # Numbered response: reconstruct in 1-based order, empty string for missing entries
-        cleaned = [by_number.get(i + 1, "") for i in range(len(texts))]
-    else:
-        # Fallback: unnumbered response, pad/truncate to match input length
-        cleaned = (unnumbered + [""] * len(texts))[: len(texts)]
-    return cleaned
+        return [by_number.get(i + 1, "") for i in range(len(texts))]
+    if len(unnumbered) == len(texts):
+        # Unnumbered but one line per input: positional alignment is unambiguous.
+        return unnumbered
+    # Unnumbered with a line-count mismatch: no safe way to align, so save nothing.
+    return [""] * len(texts)
 
 
 def translate_segments_for_episode(
